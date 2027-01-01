@@ -10,7 +10,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install nightly-2026-08-15-x86_64-pc-windows-gnu --profile minimal
-      - run: .\build.cmd -Console
+      # (only Windows and rustup on the path: the runner has a linker of its own, which people may not have)
+      - run: |
+          where gcc ld dlltool
+          set "PATH=%SystemRoot%\System32;%SystemRoot%\System32\WindowsPowerShell\v1.0;%USERPROFILE%\.cargo\bin"
+          where gcc ld dlltool link && exit /b 1
+          call build.cmd -Console || exit /b 1
+          build\planet.exe --help
         shell: cmd
       - uses: actions/upload-artifact@v4
         with:
@@ -25,7 +31,7 @@ jobs:
       - run: bash tools/shaders.sh --check
       - run: ./build.sh
       - run: build/planet --check 1
-      - run: bash tools/vela.sh check | tail -6
+      - run: bash tools/vela.sh check
   windows-from-linux:
     runs-on: ubuntu-latest
     timeout-minutes: 30
