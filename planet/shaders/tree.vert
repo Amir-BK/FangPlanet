@@ -44,16 +44,21 @@ void main() {
 #endif
     vec3 up = normalize(in_foot.xyz + pc.eye.xyz);
     vec3 e = normalize(cross(abs(up.y) > 0.999 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0), up)), n = cross(up, e);
-    float c = in_form.x, s = in_form.y, tall = in_foot.w;
+    float c = in_form.x, s = in_form.y, tall = in_foot.w, bent = 0.0;
+    vec3 aside = e;
 #ifdef PLANT
     if (mat != 18 && mat != 19 && ship_size() > 0.0) {
 #else
     if (ship_size() > 0.0) {
 #endif
-        // nothing grows or lies through the ship: under it trees and stones go down into the ground
+        // nothing grows through the ship: as it comes down between trees it bends them aside, away from itself, as large as they are. Only what it stands on is gone.
         vec3 o = in_foot.xyz - pc.ship.xyz;
         float over = -dot(o, up);
-        tall *= 1.0 - (1.0 - smoothstep(8.5, 11.5, length(o + up * over))) * smoothstep(tall + 6.0, tall + 1.0, over);
+        vec3 off = o + up * over;
+        float wide = length(off), near_ = smoothstep(tall + 1.5, 0.75 * tall, over);
+        aside = off / max(wide, 0.01);
+        bent = 1.35 * near_ * (1.0 - smoothstep(4.0, 9.5, wide));
+        tall *= 1.0 - near_ * (1.0 - smoothstep(2.5, 4.0, wide));
     }
     vec3 a = e * c + n * s, b = n * c - e * s;
     vec3 q = (a * p.x + b * p.z + up * p.y) * tall;
@@ -73,8 +78,15 @@ void main() {
         q += to * (tall * along) + up * (tall * out_ * (0.004 + 0.028 * blow * gust) * sin(t * 3.4 + own + 7.0 * p.x - 9.0 * p.z));
 #endif
     }
-    v_rel = in_foot.xyz + q;
     v_normal = a * in_normal.x + b * in_normal.z + up * in_normal.y;
+    if (bent > 0.0) {
+        // (a crown that lies is flatter than one that stands)
+        float x = dot(q, aside), y = dot(q, up), nx = dot(v_normal, aside), ny = dot(v_normal, up), bc = cos(bent), bs = sin(bent);
+        x *= 1.0 - 0.55 * bs;
+        q += aside * (x * bc + y * bs - dot(q, aside)) + up * (y * bc - x * bs - y);
+        v_normal += aside * (nx * bc + ny * bs - nx) + up * (ny * bc - nx * bs - ny);
+    }
+    v_rel = in_foot.xyz + q;
     v_color.rgb = tint * shade * 1.275;
     vec4 g = pc.vp * vec4(v_rel, 1.0);
     gl_Position = vec4(g.x, -g.y, g.z, g.w);

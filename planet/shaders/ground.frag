@@ -103,7 +103,8 @@ void main() {
         float ragged = (mid - 0.5) * 0.35 + (small - 0.5) * 0.25 + (big - 0.5) * 0.3;
         dry = smoothstep(0.30, 0.70, dry + ragged * 0.6);
         bare = smoothstep(0.25, 0.75, bare + ragged * 0.5);
-        fresh = smoothstep(0.12, 0.85, fresh + ragged * 0.45);
+        // (along a lake or a river the water has washed it off the stones)
+        fresh = smoothstep(0.12, 0.85, fresh + ragged * 0.45) * mix(1.0, smoothstep(0.35, 1.5, raw + ragged * 1.5), inland);
         float cold = abs(up.y) + 0.07 * (big - 0.5) * 2.0;
         float warmth = 1.12 - 1.25 * cold * cold - h / 900.0;
 

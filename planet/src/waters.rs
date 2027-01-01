@@ -16,7 +16,7 @@ use fang::math;
 use worldgen::islerivers::{half_of, Heap, TRIB_SOURCE};
 
 use crate::d3::{mix, smooth, D3};
-use crate::ground::{noise, Planet, RADIUS};
+use crate::ground::{noise, Planet, Site, RADIUS};
 use crate::patch::direction;
 
 const N: usize = 256; // cells along an edge of the cube: 37 m
@@ -44,11 +44,15 @@ pub struct Reach {
     pub lip: f32,  // the `s` at which it falls, or 2
     pub rises: bool, // starts here, out of the ground or a lake
     pub ends: f32, // it is gone this many metres before the end (0: it goes on)
+    pub joins: bool, // ends in another river
+    meets: [f32; 2], // another one comes in half way: how much of a half width it has, and from which side (1: the right)
 }
+
+const MEET: f32 = 0.5; // the `s` of that
 
 impl Reach {
     fn new(way: [D3; 3], high: [f32; 3], half: [f32; 2], rises: bool, ends: f32) -> Reach {
-        let mut r = Reach { way: way, high: high, half: half, along: 0.0, long: 0.0, lip: 2.0, rises: rises, ends: ends };
+        let mut r = Reach { way: way, high: high, half: half, along: 0.0, long: 0.0, lip: 2.0, rises: rises, ends: ends, joins: false, meets: [0.0; 2] };
         for k in 0..8 {
             r.long += ((r.at((k + 1) as f32 / 8.0) - r.at(k as f32 / 8.0)).length() * RADIUS) as f32;
         }
@@ -76,6 +80,11 @@ impl Reach {
 
     pub fn falls(&self) -> bool {
         self.lip < 1.0
+    }
+
+    // How high its water starts.
+    pub fn high_at(&self) -> f64 {
+        self.high[0] as f64
     }
 
     // How far it goes down where it does not fall.
@@ -108,8 +117,32 @@ impl Reach {
     pub fn half(&self, s: f32, below: bool) -> f32 {
         let w = self.half[0] + (self.half[1] - self.half[0]) * s;
         let from = (s - self.lip) * self.long;
+        // (and where another river has come in it is wider for a while)
+        let w = w + self.meets[0] * 0.45 * (smooth(0.15, MEET as f64, s as f64) * smooth(1.0, 0.65, s as f64)) as f32;
         if self.falls() && (from > 0.0 || from == 0.0 && below) { w * (1.0 + 0.7 * (-from / 5.0).exp()) + 0.6 * (-from / 5.0).exp() } else { w }
     }
+
+    // How much the water foams, 0 to 1, where that of another river meets it, `across` metres from the middle: from that one's mouth the line between the two runs down
+    // the stream and comes out into its middle.
+    pub fn meeting(&self, s: f32, across: f32) -> f32 {
+        if self.meets[0] <= 0.0 {
+            return 0.0;
+        }
+        let (q, half) = ((s - MEET) * self.long, self.half(s, true));
+        let on = self.meets[1] * half * (0.80 - 0.75 * smooth(-2.0, 16.0, q as f64) as f32);
+        let off = (across - on) / (half * 0.30 + 0.3);
+        (smooth(-4.0, 1.0, q as f64) * smooth(1.0, 0.75, s as f64)) as f32 * (-(q.max(0.0)) / 16.0).exp() * (-off * off).exp()
+    }
+}
+
+// So far before the lip of a fall the land gives way: what the water falls over is a mesh of its own (rivers.rs `ledge`).
+pub fn under(apart: f64) -> f64 {
+    0.5 + 0.6 * apart
+}
+
+// How high the land beside a river may be, over its water, `b` metres from where its banks start.
+fn bank(b: f64, steep: f64) -> f64 {
+    b * steep + b * b * 0.018
 }
 
 // How deep a river of a half width is in its middle.
@@ -126,6 +159,10 @@ struct Piece {
     half: [f32; 2],
     ends: i8,  // 1: it ends at a lip, -1: it starts under one
     side: f32, // how steep its banks are
+    part: i8,  // of a river that falls: 1 what is above the lip, -1 what is below it
+    lip: D3,   // where that is
+    way: D3,   // and the way the water goes there
+    top: f32,  // the water above it, or no end
 }
 
 pub struct Waters {
@@ -550,16 +587,33 @@ impl Waters {
                 continue;
             }
             let b = reaches[mine[c] as usize];
-            let (into, high, gone) = if runs(t) {
+            let joins = runs(t);
+            let (into, high, gone) = if joins {
                 let m = &reaches[mine[t] as usize];
-                (m.at(0.5), m.level(0.5, true), m.half(0.5, true) * 0.5)
+                (m.at(MEET), m.level(MEET, true), m.half(MEET, true) * 0.35)
             } else {
                 // (a cell's middle may still lie on the shore)
                 let on = if to[t] != NONE { to[t] as usize } else { t };
                 (bend(if high[on] == high[t] { on } else { t }), high[t], 0.5)
             };
             let from = b.at(1.0);
-            let mut r = Reach::new([from, (from + into).unit(), into], [b.high[2], 0.5 * (b.high[2] + high), high], [b.half[1], b.half[1]], false, gone);
+            let mut by = (from + into).unit();
+            let mut wide = b.half[1];
+            if joins {
+                // it swings round into the other's course, and widens towards its mouth
+                let m = &mut reaches[mine[t] as usize];
+                let far = (into - from).length();
+                by = (by * 2.0 + (from + b.goes(1.0) * (far * 0.5)).unit() + (into - m.goes(MEET) * (far * 0.45)).unit()).unit();
+                wide = (wide * 1.6).min(m.half[0].max(wide));
+                if b.half[1] > m.meets[0] {
+                    m.meets = [b.half[1], if (from - into).dot(m.goes(MEET).cross(into)) > 0.0 { 1.0 } else { -1.0 }];
+                }
+            }
+            let mut r = Reach::new([from, by, into], [b.high[2], if joins { b.high[2] * 0.35 + high * 0.65 } else { 0.5 * (b.high[2] + high) }, high], [b.half[1], wide], false, gone);
+            r.joins = joins;
+            if joins && !r.falls() && b.high[2] - high > 2.0 && b.high[2] - high > r.long * 0.10 {
+                r.lip = 0.4; // (out of its own valley it falls into the deeper one)
+            }
             r.along = (b.along + b.long) % WRAP;
             of.push((c as u32, reaches.len() as u32));
             reaches.push(r);
@@ -579,7 +633,7 @@ impl Waters {
                     (r.lip + (1.0 - r.lip) * (k - 1) as f32 / n, r.lip + (1.0 - r.lip) * k as f32 / n)
                 };
                 let ends = if first == 1 && k == 0 { 1 } else if first == 1 && k == 1 { -1 } else { 0 };
-                pieces.push(Piece { a: r.at(p), b: r.at(q), high: [r.level(p, true), r.level(q, false)], half: [r.half(p, true), r.half(q, false)], ends: ends, side: if first == 1 && k > 0 { 1.3 } else { 0.5 } });
+                pieces.push(Piece { a: r.at(p), b: r.at(q), high: [r.level(p, true), r.level(q, false)], half: [r.half(p, true), r.half(q, false)], ends: ends, side: if first == 1 && k > 0 { 1.3 } else { 0.5 }, part: if first == 0 { 0 } else if k == 0 { 1 } else { -1 }, lip: r.at(r.lip.min(1.0)), way: r.goes(r.lip.min(1.0)), top: if first == 1 && k > 0 { r.fall().0 } else { 1.0e6 } });
             }
         }
         // which pieces matter in which cell
@@ -677,24 +731,34 @@ impl Waters {
             h = mix(pan(h), h, smooth(0.0, 0.5, coast));
         }
         let mut over = h + 4.0 * (1.0 - coast) * smooth(0.0, 1.0, h); // (low ground far from the sea is no beach)
-        let (still, lake) = if share > 0.04 { (level, true) } else if coast > 0.0 { (0.0, false) } else { (DRY, false) };
+        // (that bank is whole at this share: what lies lower outside of it is no part of the lake)
+        let (still, lake) = if share > 0.35 { (level, true) } else if coast > 0.0 { (0.0, false) } else { (DRY, false) };
         if share > 0.0 {
             // a gap in the rim that the grid has not seen is closed by a bank
             if h < level + 0.6 {
                 h += (level + 0.6 - h) * (smooth(0.0, 0.35, share) * (1.0 - smooth(0.5, 0.85, share)));
             }
-            over = mix(over, h - level, smooth(0.0, 0.30, share));
+            over = if share > 0.35 || h > level { mix(over, h - level, smooth(0.0, 0.30, share)) } else { over.max(1.0) };
         }
         if apart > COARSEST || self.from[c] == self.from[c + 1] {
             return Laid { height: h, over: over, stream: 1000.0, still: still, lake: lake };
         }
         // the river: the nearest piece of it. Cliffs and the feet of banks wander, the water's own edge does not.
-        let under = 0.5 + 0.6 * apart; // the land gives way so far before the lip: what the water falls over is a mesh of its own
+        let under = under(apart);
         let near = |d: D3| {
-            let mut best: Option<(f64, f64, f64, f64, f64)> = None; // metres beyond its edge, from its middle, half its width, the water's height, its banks
+            let mut lip = f64::MAX; // how far up or down the river the next one is
+            let mut best: Option<(f64, f64, f64, f64, f64, f64)> = None; // metres beyond its edge, from its middle, half its width, the water's height, its banks
             for i in self.from[c]..self.from[c + 1] {
                 let p = &self.pieces[self.list[i as usize] as usize];
                 let (ab, ad) = (p.b - p.a, d - p.a);
+                if p.part != 0 {
+                    // the land steps down along one line right across, and what is on its one side has nothing to say on the other
+                    let past = (d - p.lip).dot(p.way) * RADIUS + under;
+                    lip = lip.min(past.abs());
+                    if past * p.part as f64 > 0.0 && past.abs() < 40.0 {
+                        continue;
+                    }
+                }
                 let t = ad.dot(ab) / ab.dot(ab).max(1.0e-18);
                 let more = under / (ab.length() * RADIUS).max(0.1);
                 let (low, top) = (if p.ends < 0 { -more } else { 0.0 }, if p.ends > 0 { (1.0 - more).max(0.0) } else { 1.0 });
@@ -703,28 +767,29 @@ impl Waters {
                 let t = t.max(0.0);
                 let half = mix(p.half[0] as f64, p.half[1] as f64, t);
                 if best.map(|b| far - half < b.0).unwrap_or(true) {
-                    best = Some((far - half, far, half, mix(p.high[0] as f64, p.high[1] as f64, t), p.side as f64));
+                    best = Some((far - half, far, half, mix(p.high[0] as f64, p.high[1] as f64, t), p.side as f64, p.top as f64));
                 }
             }
-            best
+            (best, lip)
         };
-        let mut best = near(d);
+        let (mut best, lip) = near(d);
         if let Some(b) = best {
             if b.0 > 2.0 && b.0 < REACH {
                 let (e, n) = d.ground();
                 // (not high up in the wall of a gorge, where a step aside is ten metres up: it would stand in teeth)
-                let k = 3.0 * smooth(2.0, 9.0, b.0) * smooth(22.0, 11.0, b.0) / RADIUS;
-                best = near(d + e * (k * noise(d * 700.0, 0x53)) + n * (k * noise(d * 700.0, 0x54)));
+                let k = 3.0 * smooth(2.0, 9.0, b.0) * smooth(22.0, 11.0, b.0) * smooth(1.5, 9.0, lip) / RADIUS; // (nor by a lip: rivers.rs puts its rock where the land steps down)
+                best = near(d + e * (k * noise(d * 700.0, 0x53)) + n * (k * noise(d * 700.0, 0x54))).0;
             }
         }
-        if let Some((beyond, far, half, high, steep)) = best {
+        if let Some((beyond, far, half, high, steep, top)) = best {
             // where a river leaves a lake by a fall, or runs by below it, a sill of rock holds the lake back: outside of that there is none of it
             let below = share > 0.0 && high < level - 1.0;
             let (mut still, mut lake) = (still, lake);
             if below {
-                h = h.max(mix(level + 0.8, h.min(level + 0.8), smooth(20.0, 34.0, beyond)));
                 let b = (beyond - 1.2f64.max(0.75 * apart)).max(0.0);
-                if high + b * steep + b * b * 0.018 < level + 0.4 {
+                let rises = if beyond < REACH { (high + bank(b, steep)).min(top + bank(b, 0.5)) - level } else { 1000.0 }; // the gorge's side, over the lake
+                h = h.max(mix(h.min(level + 0.8), level + 0.8, smooth(22.0, 8.0, rises) * smooth(0.10, 0.35, share)));
+                if rises < 0.4 {
                     still = DRY;
                     lake = false;
                 }
@@ -738,12 +803,14 @@ impl Waters {
                 let x = far / half;
                 h = high - 0.15 - (depth(half as f32) as f64 - 0.15) * (1.0 - x * x).max(0.0).sqrt();
             } else if beyond < REACH {
-                let b = (beyond - wider).max(0.0);
-                let first = -0.15 + 0.4 * smooth(0.0, 1.5, b);
-                // (to the end of its reach it has met the land, however high that is: no wall is left standing there)
-                let side = high + first + b * steep + b * b * 0.018 + (b - 16.0).max(0.0) * (b - 16.0).max(0.0) * 1.4 / (REACH + 0.5 - b);
+                // (where it is still its lake the bank rises evenly through the water's line, which so runs straight across the triangles; a river's own water needs the shelf)
+                let calm = still > DRY && (high - still).abs() < 0.3;
+                let b = (beyond - if calm { wider + 1.3 } else { wider }).max(0.0);
+                let first = -0.15 + 0.4 * if calm { (beyond / (wider + 1.3)).min(1.0) } else { smooth(0.0, 1.5, b) };
+                let side = first + (high + bank(b, steep)).min(top + bank(b, 0.5)); // (nowhere higher than beside the river above the fall)
                 let bank = high + first - (b - 2.0).max(0.0) * 0.3;
-                h = h.min(side).max(bank - 60.0 * sunk);
+                // (to the end of its reach it has gone over into the land, however high that is: no wall is left standing there)
+                h = mix(h.min(side), h, smooth(16.0, REACH, beyond)).max(bank - 60.0 * sunk);
             }
             over = over.min(mix(h - high, h.max(0.01), smooth(8.0, REACH, beyond)));
             return Laid { height: h, over: over, stream: beyond, still: still, lake: lake };
@@ -786,6 +853,33 @@ impl Waters {
         (self.reaches.len(), lost)
     }
 
+    // That no lake hangs in the air: round the highest `many` falls, how many places were looked at on lakes, and where the water, over a metre deep, just ends.
+    pub fn spills(&self, planet: &Planet, many: usize) -> (usize, Vec<(D3, f64, f64)>) {
+        let (mut seen, mut bad) = (0, Vec::new());
+        for (d, f, _, _) in self.sights(false).into_iter().take(many) {
+            let right = f.cross(d);
+            let line = |j: i32| -> Vec<(D3, Site)> { (-24..25).map(|i| { let p = (d + f * (j as f64 * 2.0 / RADIUS) + right * (i as f64 * 2.0 / RADIUS)).unit(); (p, planet.site_for(p, 1.15)) }).collect() };
+            let mut before = line(-25);
+            for j in -24..25 {
+                let now = line(j);
+                for i in 1..now.len() {
+                    for (a, b) in [(&now[i], &now[i - 1]), (&now[i], &before[i])] {
+                        for (a, b) in [(a, b), (b, a)] {
+                            if a.1.lake && a.1.still - a.1.height > 1.0 {
+                                seen += 1;
+                                if b.1.still <= DRY && b.1.height < a.1.still {
+                                    bad.push((a.0, a.1.still - a.1.height, a.1.stream));
+                                }
+                            }
+                        }
+                    }
+                }
+                before = now;
+            }
+        }
+        (seen, bad)
+    }
+
     // A place in the middle of a wide river, on low land where `mark` is best, and the way the water runs there.
     pub fn view<F: Fn(D3) -> f64>(&self, mark: F) -> Option<(D3, D3)> {
         let mut found: Option<(f64, D3, D3)> = None;
@@ -811,6 +905,16 @@ impl Waters {
             }
         }
         found.map(|f| (f.1, f.2, f.3, f.4))
+    }
+
+    // The falls, or the places where two rivers meet, the highest or widest first: where, the way the water goes there, its height, and how high or wide.
+    pub fn sights(&self, meetings: bool) -> Vec<(D3, D3, f64, f64)> {
+        let mut all: Vec<(D3, D3, f64, f64)> = self.reaches.iter().filter(|r| if meetings { r.meets[0] > 0.0 } else { r.falls() }).map(|r| {
+            let s = if meetings { MEET } else { r.lip };
+            (r.at(s), r.goes(s), r.level(s, false) as f64, if meetings { r.meets[0] } else { r.fall().0 - r.fall().1 } as f64)
+        }).collect();
+        all.sort_by(|a, b| b.3.partial_cmp(&a.3).unwrap_or(std::cmp::Ordering::Equal));
+        all
     }
 
     pub fn falls(&self) -> usize {

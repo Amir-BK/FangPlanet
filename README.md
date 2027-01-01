@@ -80,7 +80,7 @@ build\planet.exe --pictures some-folder
 build\planet.exe --check 3
 ```
 
-`--help` lists more. What the Windows program prints is seen only after `build.cmd -Console`. `--check` looks at three planets (their land, that rivers arrive, that deserts are dry), flies the ship at full speed past every place and sets it down, and sends somebody out of the ramp, round the ship and back.
+`--help` lists more. What the Windows program prints is seen only after `build.cmd -Console`. `--check` looks at three planets (their land, that rivers arrive, that no lake hangs over a cliff, that deserts are dry), flies the ship at full speed past every place and sets it down, and sends somebody out of the ramp, round the ship and back.
 
 ## Where things are
 

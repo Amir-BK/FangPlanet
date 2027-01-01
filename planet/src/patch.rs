@@ -200,7 +200,7 @@ pub fn build(globe: &Globe, key: Key) -> Patch {
 }
 
 // What ground.frag is told of a corner: how high over the nearest water (127.5 is the shore, and close to it the steps are fine), desert to forest (127.5 between), wheat to bare stone (likewise), ridge to hollow (up to 0.55, 0.3 between) or fresh stone (from 0.6).
-fn told(s: &Site) -> [u8; 4] {
+pub fn told(s: &Site) -> [u8; 4] {
     // (a river's bed is told as its bank: river.frag draws that itself. What lies under the sea or a lake is a bed wherever it is.)
     let over = if s.stream < 500.0 { s.over.max(0.9) } else { s.over };
     // (on both sides of the waterline the same measure, or the line would jump from corner to corner)

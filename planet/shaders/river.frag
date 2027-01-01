@@ -72,8 +72,8 @@ void main() {
         float n = a.z * 0.45 + mix(0.5, b.z, keep) * 0.30 + c.z * 0.25;
         float rim = smoothstep(half_, half_ - 0.5, abs(v_uv.y) + 0.5 * (a.z - 0.5));
         float body = smoothstep(0.30 + 0.16 * down + 0.10 * (1.0 - there), 0.56 + 0.10 * down, n + 0.25 * (1.0 - down));
-        float alpha = rim * body * mix(0.96, 0.85, down) * smoothstep(0.0, 0.5, there + 0.2);
-        vec3 nn = normalize(face + side * ((a.y * 0.35 + b.y * 0.20 * keep)) * 0.5 + up * 0.4);
+        float alpha = rim * body * mix(0.96, 0.85, down) * smoothstep(0.0, 0.5, there);
+        vec3 nn = normalize(normalize(up * dot(d, up) - d + up * 0.01) + face * 0.25 + side * ((a.y * 0.35 + b.y * 0.20 * keep)) * 0.5 + up * 0.4);
         vec3 l = light(p, up, nn, 1.0) * 0.72 + light(p, up, up, 0.0) * 0.45;
         // glassy and green where it goes over the lip, white soon after
         float foam = smoothstep(0.02, 0.30, white * 2.0 + 0.5 * (n - 0.5));

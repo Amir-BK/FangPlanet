@@ -367,6 +367,30 @@ impl Pilot {
                 }
             }
             PlayerGrid::OnGround => {
+                // up a wall nobody walks: one goes along it, or stops
+                let (x0, z0) = self.to_grid(self.was.x, self.was.y);
+                let feet = ground_y(x0, z0) + self.hop;
+                let (dx, dz) = (nx - x0, nz - z0);
+                let far = (dx * dx + dz * dz).sqrt();
+                let (mut nx, mut nz) = (nx, nz);
+                if far > 1.0e-5 {
+                    let wall = |x: f64, z: f64| {
+                        let rise = |on: f64| ground_y(x0 + x * on, z0 + z * on) - feet;
+                        rise(far + 0.4) > 0.9 || rise(far + 1.2) > 2.3
+                    };
+                    let (dx, dz) = (dx / far, dz / far);
+                    if wall(dx, dz) {
+                        (nx, nz) = (x0, z0);
+                        for (c, s) in [(0.906, 0.423), (0.906, -0.423), (0.643, 0.766), (0.643, -0.766), (0.259, 0.966), (0.259, -0.966)] {
+                            let (x, z) = (dx * c - dz * s, dx * s + dz * c);
+                            if !wall(x, z) {
+                                (nx, nz) = (x0 + x * far * c, z0 + z * far * c);
+                                break;
+                            }
+                        }
+                        held = (nx, nz);
+                    }
+                }
                 let ny = ground_y(nx, nz);
                 self.world_pos = [nx, ny, nz];
                 if landed {
@@ -419,6 +443,16 @@ impl Pilot {
         let datum = if aboard { 0.0 } else { go.datum };
         let (_, y, _) = self.pos();
         let floor = self.up_of(y, datum);
+        if !aboard && self.was.grid == self.grid && !self.ch.airborne() && self.ch.z - floor > 0.6 * UNITS {
+            // over an edge: it falls, as fast ahead as it was
+            let course = self.ch.yaw + self.ch.aside;
+            self.ch.vault.vx = -(sin(course) * self.ch.speed) as f64;
+            self.ch.vault.vy = -(cos(course) * self.ch.speed) as f64;
+            self.ch.vault.vz = 0.0;
+            self.ch.vault.air = true;
+            self.ch.vault.air_t = 0.0;
+            self.ch.vault.peak_z = self.ch.z;
+        }
         if self.ch.airborne() {
             let high = self.ch.vault.peak_z;
             if let Some(far) = self.ch.step_jump_over(dt, floor, go.pull) {

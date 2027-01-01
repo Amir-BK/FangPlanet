@@ -8,6 +8,7 @@
 //   planet --picture OUT.png [--view NAME] [--size W H]       a picture, no window; --pictures DIR all places; --weather rain;
 //                              --who chair|aboard|foot|walker where one is: in the pilot's chair, in the cabin, out by the ramp, there seen from behind; --alone no ship
 //                              --watch ex,ey,ez,tx,ty,tz,fov[;...]  an eye about the ship and what it looks at, metres in the ship's frame; --ramp down
+//                              --by fall:N, meeting:N or here:0  the same, upright, about the Nth highest waterfall or widest meeting of rivers (x right, y up, -z down the stream)
 //   planet --check [SEEDS]     how much of everything there is, and how long a square takes
 //   planet --walk DIR          frames of a scripted walk, from beside and as the game sees it (walkfilm.rs)
 //   F8 reports what is wrong, with a picture and the place (report.rs; FANG_REPORT=0: not); --report R24 comes back to where it was filed, with --picture too
@@ -366,8 +367,9 @@ impl Scene {
         let s = &lands.planet;
         if let Some(v) = self.watch {
             let at = |k: usize| self.ship.pads() + D3::of(self.ship.turned.rotate(Vec3::new(v[k], v[k + 1], v[k + 2])));
+            let up = D3::of(self.ship.turned.rotate(Vec3::new(0.0, 1.0, 0.0)));
             self.eye = at(0);
-            self.turned = ship::facing(at(3) - at(0), D3::of(self.ship.turned.rotate(Vec3::new(0.0, 1.0, 0.0))));
+            self.turned = ship::facing(at(3) - at(0), up);
         }
         let camera = self.camera();
         let env = Environment { light_dir: self.sun.small(), ambient: 0.2, fog_color: black, fog_start: 1.0e7, fog_end: 2.0e7, sky_top: black, sun_glow: 0.0 };
@@ -668,6 +670,9 @@ fn film(args: &[String], scene: &mut Scene, gpu: &mut Gpu, lands: &mut Lands, p:
     let (drift, turns, dt) = (of("--drift"), of("--turns"), 1.0 / 30.0);
     let high = scene.ship.at.length() - RADIUS - scene.planet.floor(scene.ship.at.unit());
     let mut level = scene.planet.floor(scene.ship.at.unit());
+    if let Some(y) = arg(args, "--yaw").and_then(|v| v.parse::<f32>().ok()) {
+        scene.person.pilot.yaw += y; // (turned by so much first)
+    }
     for i in 0..number(args, "--frames", 60) {
         scene.time += dt;
         if scene.person.flies() {
@@ -694,6 +699,40 @@ fn film(args: &[String], scene: &mut Scene, gpu: &mut Gpu, lands: &mut Lands, p:
     Ok(true)
 }
 
+// --watch: pictures from an eye of its own.
+fn watched(args: &[String], scene: &mut Scene, gpu: &mut Gpu, lands: &mut Lands, p: &Painters, woods: &mut Woods, stones: &mut Rocks, fb: &mut Framebuffer) -> Result<bool, String> {
+    let all = match arg(args, "--watch") { Some(a) => a, None => return Ok(false) };
+    if args.iter().any(|a| a == "--ramp") {
+        scene.ship.ramp = 1.0;
+        scene.ship.door = 1.0;
+    }
+    if let Some(by) = arg(args, "--by") {
+        let (what, k) = by.split_once(':').ok_or("--by fall:N, meeting:N or here:UP")?;
+        let waters = scene.planet.waters.ok_or("no rivers")?;
+        let all = if what == "here" { let d = scene.ship.at.unit(); let f = scene.ship.ahead(); vec![(d, (f - d * f.dot(d)).unit(), scene.planet.floor(d), 0.0)] } else { waters.sights(what == "meeting") };
+        let (d, f, high, much) = *all.get(k.parse::<usize>().map_err(|_| "--by: a number")?).ok_or(format!("there are {}", all.len()))?;
+        println!("{} of {}: {:.1} m", by, all.len(), much);
+        scene.ship.turned = ship::facing(f, d);
+        scene.ship.at = d * (RADIUS + high);
+        scene.ship.at = scene.ship.at * 2.0 - scene.ship.pads();
+        scene.boom = ALONE;
+        scene.sun = (d * 0.75 + f * 0.5 + f.cross(d) * 0.4).unit();
+        scene.follow(0.0);
+        settle(scene, gpu, lands)?;
+    }
+    for (i, one) in all.split(';').enumerate() {
+        let n: Vec<f32> = one.split(',').filter_map(|v| v.trim().parse().ok()).collect();
+        scene.watch = Some(n.try_into().map_err(|_| "--watch: seven numbers".to_string())?);
+        for _ in 0..2 {
+            lands.step(gpu, scene, 0.0)?;
+            scene.draw(gpu, p, lands, woods, stones)?;
+            gpu.end_frame(fb)?;
+        }
+        keep(&format!("{}/watch-{:02}.png", arg(args, "--pictures").unwrap_or(".".to_string()), i), fb)?;
+    }
+    Ok(true)
+}
+
 fn pictures(args: &[String], seed: u32, levels: bool) -> Result<(), String> {
     let (w, h) = size(args, 1920, 1080);
     let mut gpu = Gpu::new_with(w, h, options())?;
@@ -712,6 +751,9 @@ fn pictures(args: &[String], seed: u32, levels: bool) -> Result<(), String> {
     if let Some((told, _)) = report::place(args)? {
         scene.back_to(&told)?;
         settle(&scene, &mut gpu, &mut s)?;
+        if watched(args, &mut scene, &mut gpu, &mut s, &p, &mut woods, &mut stones, &mut fb)? {
+            return Ok(());
+        }
         for _ in 0..2 {
             s.step(&mut gpu, &scene, 0.0)?;
             scene.draw(&mut gpu, &p, &s, &mut woods, &mut stones)?;
@@ -746,21 +788,7 @@ fn pictures(args: &[String], seed: u32, levels: bool) -> Result<(), String> {
         let before = s.made();
         settle(&scene, &mut gpu, &mut s)?;
         let took = t.elapsed().as_millis();
-        if let Some(all) = arg(args, "--watch") {
-            if args.iter().any(|a| a == "--ramp") {
-                scene.ship.ramp = 1.0;
-                scene.ship.door = 1.0;
-            }
-            for (i, one) in all.split(';').enumerate() {
-                let n: Vec<f32> = one.split(',').filter_map(|v| v.trim().parse().ok()).collect();
-                scene.watch = Some(n.try_into().map_err(|_| "--watch: seven numbers".to_string())?);
-                for _ in 0..2 {
-                    s.step(&mut gpu, &scene, 0.0)?;
-                    scene.draw(&mut gpu, &p, &s, &mut woods, &mut stones)?;
-                    gpu.end_frame(&mut fb)?;
-                }
-                keep(&format!("{}/watch-{:02}.png", arg(args, "--pictures").unwrap_or(".".to_string()), i), &fb)?;
-            }
+        if watched(args, &mut scene, &mut gpu, &mut s, &p, &mut woods, &mut stones, &mut fb)? {
             return Ok(());
         }
         for _ in 0..2 {
@@ -868,6 +896,41 @@ fn flights(p: &Planet, sky: &Heavens) -> Result<(), String> {
 }
 
 // Out of the chair, down the ramp, away from the ship, round it and back into the chair: where the ship stands on the planet and on the second moon.
+// Nobody walks up a waterfall, and who goes over its edge falls.
+fn cliffs(seed: u32) -> Result<(), String> {
+    let mut s = Scene::new(seed);
+    let none = Steps { ahead: 1.0, right: 0.0, fast: false, jump: false, crouch: false, turn: 0.0, nose: 0.0 };
+    let all = match s.planet.waters { Some(w) => w.sights(false), None => return Ok(()) };
+    let (mut up, mut fell, mut tried) = (0, 0, 0);
+    for (d, f, _, drop) in all.into_iter().filter(|a| a.3 > 4.0).step_by(40) {
+        tried += 1;
+        for down in [false, true] {
+            let from = (d + f * (if down { -2.5 } else { 7.0 } / RADIUS)).unit();
+            let way = if down { f } else { -f };
+            let at = from * (RADIUS + s.planet.site(from).height);
+            s.person.put_back(&s.planet, &s.sky, at, ship::facing(way - from * way.dot(from), from), 0.0, 0.0);
+            let (mut was, mut hop, first) = (s.person.at.length(), 0.0f64, s.person.at.length());
+            for _ in 0..240 {
+                s.person.step(&s.planet, &s.sky, &s.waves, &s.ship, &none, 1.0 / 60.0);
+                let now = s.person.at.length() + s.person.hop;
+                if now - was > 1.5 || was - now > 0.9 {
+                    return Err(format!("by a waterfall of {:.1} m one is {:.1} m higher from one step to the next", drop, now - was));
+                }
+                was = now;
+                hop = hop.max(s.person.hop);
+            }
+            if !down && was - first > drop * 0.8 + 1.0 {
+                up += 1;
+            }
+            if down && hop > drop * 0.4 {
+                fell += 1;
+            }
+        }
+    }
+    println!("at {} waterfalls: up {} of them somebody gets on foot, down {} they fall", tried, up, fell);
+    if up * 10 > tried || fell * 10 < tried * 7 { Err("waterfalls are no cliffs".to_string()) } else { Ok(()) }
+}
+
 fn walks(seed: u32) -> Result<(), String> {
     let mut s = Scene::new(seed);
     let still = Stick { ahead: 0.0, turn: 0.0, nose: 0.0, rise: 0.0, fast: false };
@@ -975,6 +1038,11 @@ fn check(seeds: u32) -> Result<(), String> {
             if lost * 100 > all {
                 return Err("rivers do not arrive".to_string());
             }
+            let (seen, bad) = w.spills(&planet, 400);
+            println!("{} of {} places where a lake lies by a waterfall hang in the air", bad.len(), seen);
+            if bad.len() * 200 > seen {
+                return Err("lakes hang in the air".to_string());
+            }
         }
         clouds::Clouds::new(seed).check(&Planet::new(seed))?;
     }
@@ -1012,6 +1080,7 @@ fn check(seeds: u32) -> Result<(), String> {
         return Err("two faces of the planet do not meet".to_string());
     }
     flights(&p, &Heavens::new(places::giant(p.seed, &places::find(&p))))?;
+    cliffs(1)?;
     walks(1)?;
     println!("ok");
     Ok(())
