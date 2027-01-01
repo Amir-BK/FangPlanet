@@ -21,6 +21,7 @@ pub struct Stick {
     pub turn: f64, // right
     pub nose: f64, // up
     pub rise: f64,
+    pub roll: f64, // the right wing down
     pub fast: bool,
 }
 
@@ -30,6 +31,8 @@ pub struct Ship {
     pub turned: Quat,
     turning: f64,
     nosing: f64,
+    rolling: f64,
+    free: f64, // 1 while the pilot rolls it and a moment after: so far nothing levels it
     pub bank: f32,
     pub legs: f32,  // 1 out
     pub flame: f32, // 0 to 1, and over that with the booster
@@ -86,7 +89,7 @@ pub fn carried(a: D3, b: D3) -> Quat {
 
 impl Ship {
     pub fn new(at: D3, ahead: D3) -> Ship {
-        Ship { at: at, way: D3::ZERO, turned: facing(ahead, at.unit()), turning: 0.0, nosing: 0.0, bank: 0.0, legs: 0.0, flame: 0.0, lift: 0.0, ramp: 0.0, ramp_wanted: 0.0, door: 0.0, standing: false, over: 0.0, feet: [REACH; 3], lies: [Vec3::new(0.0, 1.0, 0.0); 3], ramp_ground: 0.0, fan: 0.0, swell: 0.0, rocks: [0.0; 2] }
+        Ship { at: at, way: D3::ZERO, turned: facing(ahead, at.unit()), turning: 0.0, nosing: 0.0, rolling: 0.0, free: 0.0, bank: 0.0, legs: 0.0, flame: 0.0, lift: 0.0, ramp: 0.0, ramp_wanted: 0.0, door: 0.0, standing: false, over: 0.0, feet: [REACH; 3], lies: [Vec3::new(0.0, 1.0, 0.0); 3], ramp_ground: 0.0, fan: 0.0, swell: 0.0, rocks: [0.0; 2] }
     }
 
     pub fn ahead(&self) -> D3 {
@@ -133,7 +136,7 @@ impl Ship {
         [self.way.length() as f32, self.over as f32, self.flame, self.legs]
     }
     pub fn state(&self) -> State {
-        State { legs: self.legs, ground: self.feet, lies: self.lies, ramp: self.ramp, ramp_ground: self.ramp_ground, door: self.door, fan: self.fan, nose: self.nosing as f32, roll: self.turning as f32, yaw: self.turning as f32 }
+        State { legs: self.legs, ground: self.feet, lies: self.lies, ramp: self.ramp, ramp_ground: self.ramp_ground, door: self.door, fan: self.fan, nose: self.nosing as f32, roll: (self.turning + self.rolling).max(-1.0).min(1.0) as f32, yaw: self.turning as f32 }
     }
 
     // Each leg finds the ground under its own pad; in the air it hangs a little low, so that it is there first. At once with dt over 1.
@@ -228,7 +231,7 @@ impl Ship {
             self.ramp_wanted = 0.0;
         }
         if self.standing && self.ramp > 0.3 {
-            s = Stick { ahead: 0.0, turn: 0.0, nose: 0.0, rise: 0.0, fast: false };
+            s = Stick { ahead: 0.0, turn: 0.0, nose: 0.0, rise: 0.0, roll: 0.0, fast: false };
         }
         let s = &s;
         let to = |v: f32, want: f32, rate: f64| if v < want { (v + (rate * dt) as f32).min(want) } else { (v - (rate * dt) as f32).max(want) };
@@ -244,15 +247,22 @@ impl Ship {
         // steering
         self.turning = mix(self.turning, s.turn * if standing { 0.5 } else { 1.0 }, ease(5.0));
         self.nosing = mix(self.nosing, s.nose, ease(5.0));
+        // (not so low that a wing would go into the ground: there it comes level at once)
+        let room = if standing { 0.0 } else if home { smooth(LEGS + 2.0, LEGS + 9.0, over) } else { 1.0 };
+        self.rolling = mix(self.rolling, s.roll * room, ease(6.0));
+        // let go, it hangs there for a moment and then comes level by and by
+        self.free = if s.roll != 0.0 { 1.0 } else { (self.free - dt / 1.8).max(0.0) }.min(room);
         let right = D3::of(self.turned.rotate(Vec3::new(1.0, 0.0, 0.0)));
-        // between the bodies nothing is up: there it turns about itself
+        // between the bodies nothing is up: there it turns about itself, and so it does while it is rolled
+        let flat = level * (1.0 - smooth(0.0, 0.5, self.free));
         let mast = D3::of(self.turned.rotate(Vec3::new(0.0, 1.0, 0.0)));
-        let turn = Quat::from_axis_angle((mast * (1.0 - level) + up * level).unit().small(), (-self.turning * 1.15 * dt) as f32);
+        let turn = Quat::from_axis_angle((mast * (1.0 - flat) + up * flat).unit().small(), (-self.turning * 1.15 * dt) as f32);
         let climb = self.ahead().dot(up);
         // no loops: the nose stops short of straight up and down
-        let free = if self.nosing > 0.0 { smooth(0.99, 0.93, climb) } else { smooth(0.99, 0.93, -climb) };
+        let free = if self.nosing * mast.dot(up) > 0.0 { smooth(0.99, 0.93, climb) } else { smooth(0.99, 0.93, -climb) };
         let nose = Quat::from_axis_angle(right.small(), (self.nosing * 0.9 * dt * mix(1.0, free, level)) as f32);
-        self.turned = turn.mul(nose).mul(self.turned).normalized();
+        let roll = Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), (-self.rolling * 2.2 * dt) as f32);
+        self.turned = turn.mul(nose).mul(self.turned).mul(roll).normalized();
         // where it goes
         let boost = if s.fast { 2.6 } else { 1.0 };
         let pace = Ship::pace(match near {
@@ -322,7 +332,7 @@ impl Ship {
             f = f - tilt * (f.dot(tilt) * ease(3.0));
         }
         let flat = facing(f, tilt);
-        self.turned = self.turned.nlerp(if self.turned.dot(flat) < 0.0 { Quat::new(-flat.x, -flat.y, -flat.z, -flat.w) } else { flat }, ease(4.0 * level * smooth(0.0, 0.05, 1.0 - f.unit().dot(now).abs())) as f32).normalized();
+        self.turned = self.turned.nlerp(if self.turned.dot(flat) < 0.0 { Quat::new(-flat.x, -flat.y, -flat.z, -flat.w) } else { flat }, ease(4.0 * level * (1.0 - smooth(0.0, 0.8, self.free)) * smooth(0.0, 0.05, 1.0 - f.unit().dot(now).abs())) as f32).normalized();
         self.over = match (land, seat) {
             (Some((middle, globe)), Some((high, _))) => (self.at - middle).length() - globe.radius() - high,
             _ => there.over,

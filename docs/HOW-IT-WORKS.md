@@ -29,14 +29,15 @@ Everything is made when the program starts or while one flies: there is no file 
   Threads make them, at most 10 a frame go to the card, and a square stays until its four quarters are there; then it gives way to them dot by dot.
 - **Trees** stand as FangWorld's in the two finest levels, up to some 400 m from the eye, with fewer leaves the further off they are; beyond that squares carry the outlines of their crowns.
 - **Clouds** (`planet/src/clouds.rs`, `planet/shaders/clouds.glsl`) have a body: a ray walks through them, from orbit as from among them, so one flies round them, between them and into them. One map made at the start says where they are, how high they tower,
-  where it storms and where it rains, and it turns with the winds. Shaders and program read the same one: the storm one sees from space, dark below and lit by its lightning, is the one one gets wet in. Nothing is switched on the way in.
+  where it storms and where it rains, and it turns with the winds. Shaders and program read the same one: the storm one sees from space, dark below and lit by its lightning, is the one one gets wet in. Nothing is switched on the way in. From outside one sees the rain fall as streaks on a few upright cylinders round the eye (`clouds.glsl` `falling`);
+  on the ship the drops burst where they strike it, in flight on what is ahead (`planet/src/splash.rs`).
 - **Rivers** have water of their own over a bed of stones that one sees through it. Where the land drops away the water does not slide down it: it runs on nearly level, falls over a lip of rock in two curtains, and goes on below in a gorge. Foam lies where it is
   steep or shallow. The place `waterfall` is one of them. The rock under the lip asks the land how high it is above and below the step, and so
   ends in it on both sides. Where two rivers meet, the smaller one swings round into the other's course, or falls into its valley, and a line of foam runs down between them.
   Nobody walks up a fall, and who goes over the edge falls.
 - **The sea and the lakes** are a skin of their own over their bed (`planet/src/sea.rs`, `planet/shaders/sea.*`), as level as water is, so a shore is where the two meet and not where a triangle ends. The bed shows through it as dim and as blue as the
   water over it makes it (`planet/shaders/under.glsl`), and so do the person and the ship. The waves (`planet/src/waves.rs`, `planet/shaders/waves.glsl`: one sum in both, so what floats rides what one sees) come from the wind and from a swell, die out in the shallows, and
-  come ashore as surf that runs up the beach and leaves foam. A lake runs out over a sill of rock, and up to it the river is as high as the lake.
+  come ashore as surf that runs up the beach and leaves foam. A lake runs out over a sill of rock, and up to it the river is as high as the lake. A river ends where it comes into that water (`rivers.rs` `mouth`), though its course is kept to the middle of that water.
 - **Swimming**: where it is deeper than about 1.4 m `planet/src/person.rs` has the feet so far under the still water instead of on the bed, and the figure swims as FangWorld's does.
 - **The giant** (`planet/shaders/giants.glsl`, `planet/src/giant.rs`, `planet/src/heavens.rs`) is drawn by the sky's shader alone. One map of its cloud tops, colour and height, is read at every distance, so the bands seen from the planet are the very clouds one comes down to.
   9 km below the tops the ship is held.

@@ -185,6 +185,14 @@ impl Skies {
         self.bolts.truncate(4);
     }
 
+    // How hard it rains at the eye, 0 to 1 (snow is none), and the way the drops go, metres a second.
+    pub fn rains(&self) -> f64 {
+        if self.now.raining { self.now.intensity * smooth(clouds::BASE + 60.0, clouds::BASE - 50.0, self.over) } else { 0.0 }
+    }
+    pub fn falls(&self) -> D3 {
+        self.falls
+    }
+
     // The wind without the rounding for the card.
     pub fn blows(&self) -> D3 {
         self.wind

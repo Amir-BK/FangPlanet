@@ -66,16 +66,17 @@ pub fn build(planet: &Planet, key: Key, middle: D3, apart: f64, ground: &mut Sha
     for y in key.y * n..(key.y + 1) * n {
         for x in key.x * n..(key.x + 1) * n {
             for r in waters.reaches(key.face, x, y) {
+                let mouth = mouth(planet, r);
                 if r.falls() {
-                    ribbon(planet, r, 0.0, r.lip, false, middle, apart, out);
-                    ribbon(planet, r, r.lip, 1.0, true, middle, apart, out);
+                    ribbon(planet, r, 0.0, r.lip, false, None, middle, apart, out);
+                    ribbon(planet, r, r.lip, 1.0, true, mouth, middle, apart, out);
                     let seed = cell_hash(key.face, x as i32, y as i32, planet.seed ^ 0xfa11);
                     if apart < 12.0 {
                         ledge(planet, r, middle, apart, ground);
                     }
                     curtain(r, middle, apart, seed, out);
                 } else {
-                    ribbon(planet, r, 0.0, 1.0, false, middle, apart, out);
+                    ribbon(planet, r, 0.0, 1.0, false, mouth, middle, apart, out);
                 }
             }
         }
@@ -94,7 +95,46 @@ fn steep(r: &Reach, s: f32) -> f32 {
     ((r.level(a, true) - r.level(b, false)) / ((b - a) * r.long).max(0.1)).max(0.0)
 }
 
-fn ribbon(planet: &Planet, r: &Reach, from: f32, to: f32, below: bool, middle: D3, apart: f64, out: &mut Shape) {
+// Where a river comes out into a lake or the sea: the `s` from which it is in that water and has more of it beside it, and how high that stands. There its ribbon ends,
+// however far the reach goes on under that water.
+const MELTS: f32 = 4.5; // metres in which it is lost there
+fn mouth(planet: &Planet, r: &Reach) -> Option<(f32, f64)> {
+    if r.joins || r.rises {
+        return None;
+    }
+    let open = |s: f32| -> Option<f64> {
+        let (d, _, right) = frame(r, s);
+        let aside = (r.half(s, true) as f64 + 3.0) / RADIUS;
+        let under = |k: f64| {
+            let l = planet.site((d + right * k).unit());
+            if l.still - l.height < 0.12 { None } else { Some(l.still) }
+        };
+        // (one side will do: along a steep shore the other one stays a bank for long)
+        let still = under(0.0)?;
+        under(-aside).or_else(|| under(aside)).map(|_| still)
+    };
+    let still = open(1.0)?;
+    // (from the end back to the last place that has a bank)
+    let (mut a, mut b) = (1.0f32, 1.0f32);
+    while a > 0.0 && open(a).is_some() {
+        b = a;
+        a -= 4.0 / r.long.max(8.0);
+    }
+    if a <= 0.0 {
+        return Some((if r.falls() { r.lip } else { -MELTS / r.long }, still)); // (all of it is under that water)
+    }
+    for _ in 0..3 {
+        let m = 0.5 * (a + b);
+        if open(m).is_some() { b = m } else { a = m }
+    }
+    Some((if r.falls() { b.max(r.lip) } else { b }, still))
+}
+
+fn ribbon(planet: &Planet, r: &Reach, from: f32, to: f32, below: bool, mouth: Option<(f32, f64)>, middle: D3, apart: f64, out: &mut Shape) {
+    let to = mouth.map(|m| (m.0 + MELTS / r.long).min(to)).unwrap_or(to);
+    if to <= from + 0.001 {
+        return;
+    }
     let long = (to - from) * r.long;
     let rows = (long / (apart as f32 * 0.55)).ceil().max(1.0).min(48.0) as u32;
     let wide: u32 = if apart < 1.5 { 14 } else if apart < 3.0 { 10 } else if apart < 6.0 { 8 } else if apart < 12.0 { 4 } else { 2 };
@@ -127,6 +167,14 @@ fn ribbon(planet: &Planet, r: &Reach, from: f32, to: f32, below: bool, middle: D
         let left = r.long * (1.0 - s);
         let there = if r.rises && apart < 12.0 { let on = planet.site(r.at((s + 8.0 / r.long).min(1.0))); if on.lake && on.height < on.still { 0.0 } else { (s * r.long / 5.0).min(1.0) } } else { 1.0 } * if r.ends > 0.0 { ((left - r.ends) / if r.joins { (r.ends * 1.5).max(0.8) } else { 5.0 }).max(0.0).min(1.0) } else { 1.0 };
         let there = if below && j == 0 { 0.0 } else { there };
+        // (and it comes down to that water where it is lost in it)
+        let (there, level) = match mouth {
+            Some((at, still)) => {
+                let past = ((s - at) * r.long / MELTS) as f64;
+                (there.min((1.0 - past).max(0.0).min(1.0) as f32), mix(level as f64, still, smooth(-0.6, 0.5, past)) as f32)
+            }
+            None => (there, level),
+        };
         for i in 0..wide + 1 {
             let x = i as f32 / wide as f32 * 2.0 - 1.0;
             let across = x * (half + MARGIN);

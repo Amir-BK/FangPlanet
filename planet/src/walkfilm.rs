@@ -75,7 +75,7 @@ pub fn walk(args: &[String], seed: u32) -> Result<(), String> {
     let p = painters(&mut gpu, &scene.skies, &scene.vessel)?;
     let mut lands = Lands::new(&scene);
     let mut fb = Framebuffer::new(w, h);
-    let still = Stick { ahead: 0.0, turn: 0.0, nose: 0.0, rise: 0.0, fast: false };
+    let still = Stick { ahead: 0.0, turn: 0.0, nose: 0.0, rise: 0.0, roll: 0.0, fast: false };
     let dt = 1.0 / 60.0;
     let view = arg(args, "--view").unwrap_or("landed".to_string());
     let k = scene.places.iter().position(|p| p.name == view).ok_or(format!("no place {}", view))?;
