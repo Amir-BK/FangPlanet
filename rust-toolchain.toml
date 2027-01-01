@@ -1,0 +1,5 @@
+# The compiler this is known to work with; rustup fetches it by itself. (A program that stable 1.101 makes for Windows with Ubuntu 24.04's mingw-w64 crashes at its start.)
+[toolchain]
+channel = "nightly-2026-08-15"
+profile = "minimal"
+targets = ["x86_64-pc-windows-gnu"]

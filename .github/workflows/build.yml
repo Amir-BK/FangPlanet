@@ -1,0 +1,29 @@
+# Builds the planet on clean machines, as the README says.
+name: build
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install nightly-2026-08-15-x86_64-pc-windows-gnu --profile minimal
+      - run: .\build.cmd -Console
+        shell: cmd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: planet-windows
+          path: build/planet.exe
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libvulkan1 libxcb1 mingw-w64
+      - run: bash tools/shaders.sh --check
+      - run: ./build.sh
+      - run: build/planet --check 1
+      - run: bash tools/vela.sh check | tail -6
+      - run: ./build.sh --windows
