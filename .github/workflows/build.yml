@@ -21,9 +21,15 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y libvulkan1 libxcb1 mingw-w64
+      - run: sudo apt-get update && sudo apt-get install -y libvulkan1 libxcb1
       - run: bash tools/shaders.sh --check
       - run: ./build.sh
       - run: build/planet --check 1
       - run: bash tools/vela.sh check | tail -6
+  windows-from-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y mingw-w64
       - run: ./build.sh --windows
