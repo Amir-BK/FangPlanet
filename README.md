@@ -56,14 +56,16 @@ Click into the window first, so that the mouse steers. `planet --seed 2`, or any
 |---|---|
 | W S | ahead and back |
 | A D, mouse | turn |
+| Q E | roll; let go near the ground and it comes level again |
 | Space, Ctrl | up, down |
 | Shift | fast |
-| E | get up from the chair, sit down again, lower or raise the ramp |
+| F | get up from the chair, sit down again, lower or raise the ramp |
 | C | camera; on foot, through your own eyes or from behind |
 | T | the ship flies by itself |
 | 1 to 9, R, B | places on the planet, a river, wheat |
 | G | the gas giant, its clouds, the second moon, in turn |
 | V, O | the next kind of weather; the sun goes on |
+| F2 | frames a second; again: what is being streamed; again: neither |
 | Tab, F11 | the keys; the whole screen |
 | Esc | let go of the mouse, and again to end |
 | F8 | say what is wrong |

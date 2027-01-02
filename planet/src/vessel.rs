@@ -75,6 +75,24 @@ impl Vessel {
         None
     }
 
+    // How far a place is from the solid parts, about, metres.
+    fn off(&self, p: Vec3) -> f32 {
+        let ([nx, ny, nz], from) = (solid::SIZE, solid::FROM);
+        let g = [(p.x - from[0]) / solid::CELL, (p.y - from[1]) / solid::CELL, (p.z - from[2]) / solid::CELL];
+        if !(g[0] >= 0.0 && g[1] >= 0.0 && g[2] >= 0.0 && g[0] < nx as f32 && g[1] < ny as f32 && g[2] < nz as f32) {
+            return solid::FAR;
+        }
+        (self.hold[(g[2] as usize * ny + g[1] as usize) * nx + g[0] as usize] & 255) as f32 / 255.0 * solid::FAR
+    }
+
+    // Which way its skin faces there.
+    pub fn faces(&self, p: Vec3) -> Vec3 {
+        let k = 0.2;
+        let on = |v: Vec3| self.off(p + v * k) - self.off(p - v * k);
+        let n = Vec3::new(on(Vec3::new(1.0, 0.0, 0.0)), on(Vec3::new(0.0, 1.0, 0.0)), on(Vec3::new(0.0, 0.0, 1.0)));
+        if n.length() > 0.01 { n.normalized() } else { Vec3::new(0.0, 1.0, 0.0) }
+    }
+
     // `at`: the ship's middle from the eye; `lamps`: how strong the cabin's are, 0 to 1; `dials`: speed, height over the ground, thrust and legs, for the instruments.
     pub fn frame(&self, at: Vec3, q: Quat, state: &State, lamps: f32, dials: [f32; 4]) -> [f32; FRAME] {
         let mut out = [0.0f32; FRAME];

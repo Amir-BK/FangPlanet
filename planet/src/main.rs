@@ -1,14 +1,14 @@
 // Tiny planet: a ball of 6 km radius with craters old and young, deserts, forests, grass and mountains, made out of a number while one flies round it in a
 // ship one can walk about in and get out of. README.md says how it is made.
 //   planet                     the window: W S ahead and back, A D or the mouse (click first) turn, Space and Ctrl up and down, Shift fast, 1-9 places to look at, R a river, B the wheat,
-//                              T the ship flies by itself, O the sun goes on, F what is being streamed, C the camera nearer, further, without the ship, Tab the keys, F11, Escape
+//                              Q E roll, T the ship flies by itself, O the sun goes on, F2 frames a second, then what is being streamed, then neither, C the camera nearer, further, without the ship, Tab the keys, F11, Escape
 //                              G the gas giant and the second moon, V the next weather
-//                              E gets up from the chair, sits down again, lowers and raises the ramp: one walks about aboard, in flight too, and on the planet and the second moon
+//                              F gets up from the chair, sits down again, lowers and raises the ramp: one walks about aboard, in flight too, and on the planet and the second moon
 //                              (on foot Shift jogs aboard and sprints outside, Space jumps outside, Ctrl or X crouches, C own eyes or from behind)
 //   planet --picture OUT.png [--view NAME] [--size W H]       a picture, no window; --pictures DIR all places; --weather rain;
 //                              --who chair|aboard|foot|walker where one is: in the pilot's chair, in the cabin, out by the ramp, there seen from behind; --alone no ship
 //                              --watch ex,ey,ez,tx,ty,tz,fov[;...]  an eye about the ship and what it looks at, metres in the ship's frame; --ramp down
-//                              --by fall:N, meeting:N or here:0  the same, upright, about the Nth highest waterfall or widest meeting of rivers (x right, y up, -z down the stream)
+//                              --by fall:N, meeting:N, mouth:N or here:0  the same, upright, about the Nth highest waterfall, widest meeting of rivers or widest mouth (x right, y up, -z down the stream)
 //   planet --check [SEEDS]     how much of everything there is, and how long a square takes
 //   planet --walk DIR          frames of a scripted walk, from beside and as the game sees it (walkfilm.rs)
 //   F8 reports what is wrong, with a picture and the place (report.rs; FANG_REPORT=0: not); --report R24 comes back to where it was filed, with --picture too
@@ -31,6 +31,7 @@ mod sea;
 mod shape;
 mod ship;
 mod skies;
+mod splash;
 #[rustfmt::skip]
 mod spv;
 mod stream;
@@ -183,6 +184,7 @@ struct Scene {
     body: Vec<Vertex>,
     flames: Vec<Vertex>,
     drops: Vec<Vertex>,
+    splashes: splash::Splashes,
 }
 
 const BOOMS: [(f64, f64); 4] = [(27.0, 6.5), (56.0, 15.0), (0.0, 0.0), (0.0, 0.0)]; // how far behind and above the ship the camera is
@@ -203,7 +205,7 @@ impl Scene {
         places.extend(places::storms());
         let mut s = Scene {
             planet: planet, sky: sky, skies: skies, waves: Waves::new(seed), ship: Ship::new(places[0].at, places[0].ahead), vessel: vessel.join().expect("the ship"), watch: None, person: Person::new(), trail: Trail::new(), trod: Vec::new(), sun: places[0].sun, time: 0.0, eye: D3::ZERO, turned: Quat::IDENTITY,
-            boom: 0, drag: 0.0, levels: false, hull: Vec::new(), panes: Vec::new(), body: Vec::new(), flames: Vec::new(), drops: Vec::new(), places: places,
+            boom: 0, drag: 0.0, levels: false, hull: Vec::new(), panes: Vec::new(), body: Vec::new(), flames: Vec::new(), drops: Vec::new(), splashes: splash::Splashes::new(), places: places,
         };
         s.go(0);
         s
@@ -271,7 +273,7 @@ impl Scene {
         self.ship.door = (self.ship.door + d).max(0.0).min(1.0);
     }
 
-    // The key E: whatever is at hand.
+    // The key F: whatever is at hand.
     fn use_it(&mut self) {
         if self.person.flies() {
             self.person.get_up();
@@ -290,8 +292,8 @@ impl Scene {
             return "";
         }
         match self.person.at_hand(&self.ship) {
-            Action::SitPilot => "E  sit down and fly",
-            Action::ToggleRamp => if self.ship.ramp_wanted > 0.5 { "E  raise the ramp" } else { "E  lower the ramp" },
+            Action::SitPilot => "F  sit down and fly",
+            Action::ToggleRamp => if self.ship.ramp_wanted > 0.5 { "F  raise the ramp" } else { "F  lower the ramp" },
             _ => "",
         }
     }
@@ -300,6 +302,9 @@ impl Scene {
     fn weather(&mut self, dt: f64) {
         self.skies.step(self.eye.unit(), self.eye.length() - RADIUS, self.time, dt);
         self.waves.step(self.eye, self.skies.blows(), self.time, dt);
+        let much = if self.airless() || (self.ship.at - self.eye).length() > 120.0 { 0.0 } else { self.skies.rains() };
+        let along = self.ship.shown().conjugate().rotate((self.skies.falls() - self.ship.way).small());
+        self.splashes.step(&self.vessel, along, much, dt);
     }
 
     // The camera comes after the ship: it turns a little later, and hangs back when that gathers speed.
@@ -525,6 +530,7 @@ impl Scene {
         }
         if seen {
             self.keep_dry(ship);
+            self.splashes.draw(ship, self.ship.shown(), day, &mut self.drops);
         }
         if !self.drops.is_empty() {
             gpu.paint_now(p.rain, &self.drops, &own(Vec3::ZERO, all));
@@ -636,7 +642,7 @@ fn pilot(ship: &Ship, t: f64) -> Stick {
     let high = 45.0 + 700.0 * smooth(0.0, 1.0, 0.5 - 0.5 * math::cos((t * 0.09) as f32) as f64);
     let want = ((high - ship.over) / (40.0 + 0.5 * ship.over)).max(-0.45).min(0.5);
     let climb = ship.ahead().dot(ship.at.unit());
-    Stick { ahead: 1.0, turn: 0.16 * math::sin((t * 0.13) as f32) as f64, nose: ((want - climb) * 2.0).max(-1.0).min(1.0), rise: 0.0, fast: false }
+    Stick { ahead: 1.0, turn: 0.16 * math::sin((t * 0.13) as f32) as f64, nose: ((want - climb) * 2.0).max(-1.0).min(1.0), rise: 0.0, roll: 0.0, fast: false }
 }
 
 // --weather NAME
@@ -707,9 +713,9 @@ fn watched(args: &[String], scene: &mut Scene, gpu: &mut Gpu, lands: &mut Lands,
         scene.ship.door = 1.0;
     }
     if let Some(by) = arg(args, "--by") {
-        let (what, k) = by.split_once(':').ok_or("--by fall:N, meeting:N or here:UP")?;
+        let (what, k) = by.split_once(':').ok_or("--by fall:N, meeting:N, mouth:N or here:UP")?;
         let waters = scene.planet.waters.ok_or("no rivers")?;
-        let all = if what == "here" { let d = scene.ship.at.unit(); let f = scene.ship.ahead(); vec![(d, (f - d * f.dot(d)).unit(), scene.planet.floor(d), 0.0)] } else { waters.sights(what == "meeting") };
+        let all = if what == "here" { let d = scene.ship.at.unit(); let f = scene.ship.ahead(); vec![(d, (f - d * f.dot(d)).unit(), scene.planet.floor(d), 0.0)] } else if what == "mouth" { waters.mouths() } else { waters.sights(what == "meeting") };
         let (d, f, high, much) = *all.get(k.parse::<usize>().map_err(|_| "--by: a number")?).ok_or(format!("there are {}", all.len()))?;
         println!("{} of {}: {:.1} m", by, all.len(), much);
         scene.ship.turned = ship::facing(f, d);
@@ -814,7 +820,7 @@ fn pictures(args: &[String], seed: u32, levels: bool) -> Result<(), String> {
 
 // The ship by numbers, at 60 steps a second: from every place ahead at full speed for a minute, then hands off until it stands.
 fn flights(p: &Planet, sky: &Heavens) -> Result<(), String> {
-    let still = Stick { ahead: 0.0, turn: 0.0, nose: 0.0, rise: 0.0, fast: false };
+    let still = Stick { ahead: 0.0, turn: 0.0, nose: 0.0, rise: 0.0, roll: 0.0, fast: false };
     let mut nearest = f64::MAX;
     let mut slowest = 0.0f64;
     for place in places::find(p).iter() {
@@ -890,8 +896,74 @@ fn flights(p: &Planet, sky: &Heavens) -> Result<(), String> {
     if t >= 120.0 || sky.at(p, ship.at).near != Near::Moon {
         return Err(format!("the ship does not come to stand on the second moon ({:.1} m over it, {:.1} m/s)", ship.over, ship.way.length()));
     }
+    rolls(p, sky)?;
     println!("the second moon: at full speed never nearer to its ground than {:.1} m, and down on its legs in {:.0} s", low, t);
     println!("flown from every place at full speed: never nearer to the ground than {:.1} m; let go of at 12 m it stands after {:.0} s at most", nearest, slowest);
+    Ok(())
+}
+
+// Rolled: to the right its right wing goes down, all the way round if one likes; let go over the ground it comes level, in space it stays as it is, and on its legs it
+// does not roll at all.
+fn rolls(p: &Planet, sky: &Heavens) -> Result<(), String> {
+    let still = Stick { ahead: 0.0, turn: 0.0, nose: 0.0, rise: 0.0, roll: 0.0, fast: false };
+    let right = Stick { roll: 1.0, ..still };
+    let dt = 1.0 / 60.0;
+    // how high the right wing and the mast point, along `up`
+    let wing = |s: &Ship, up: D3| D3::of(s.turned.rotate(Vec3::new(1.0, 0.0, 0.0))).dot(up);
+    let mast = |s: &Ship, up: D3| D3::of(s.turned.rotate(Vec3::new(0.0, 1.0, 0.0))).dot(up);
+    let place = places::find(p)[0];
+    let up = place.at.unit();
+    let (e, _) = up.ground();
+    let mut ship = Ship::new(up * (RADIUS + p.floor(up).max(0.0) + 400.0), e);
+    for _ in 0..30 {
+        ship.step(p, sky, &right, dt);
+    }
+    if wing(&ship, ship.at.unit()) > -0.4 {
+        return Err("rolled to the right the ship's right wing is not down".to_string());
+    }
+    let mut over = false;
+    for _ in 0..180 {
+        ship.step(p, sky, &Stick { ahead: 1.0, nose: 0.3, ..right }, dt);
+        over = over || mast(&ship, ship.at.unit()) < -0.8;
+    }
+    if !over {
+        return Err("the ship does not roll over onto its back".to_string());
+    }
+    for _ in 0..420 {
+        ship.step(p, sky, &still, dt);
+    }
+    if mast(&ship, ship.at.unit()) < 0.995 {
+        return Err("let go, the ship does not come level".to_string());
+    }
+    let place = places::above(sky)[0];
+    let mut ship = Ship::new(place.at, sky.giant - place.at);
+    for _ in 0..45 {
+        ship.step(p, sky, &right, dt);
+    }
+    for _ in 0..60 {
+        ship.step(p, sky, &still, dt);
+    }
+    let m = D3::of(ship.turned.rotate(Vec3::new(0.0, 1.0, 0.0)));
+    for _ in 0..300 {
+        ship.step(p, sky, &still, dt);
+    }
+    if D3::of(ship.turned.rotate(Vec3::new(0.0, 1.0, 0.0))).dot(m) < 0.999 {
+        return Err("in space the ship does not stay as it was rolled".to_string());
+    }
+    let place = places::find(p).into_iter().find(|p| p.name == "landed").ok_or("no place to stand".to_string())?;
+    let mut ship = Ship::new(place.at, place.ahead);
+    ship.stand(p, sky);
+    for _ in 0..60 {
+        ship.step(p, sky, &still, dt);
+    }
+    let m = D3::of(ship.turned.rotate(Vec3::new(0.0, 1.0, 0.0)));
+    for _ in 0..60 {
+        ship.step(p, sky, &right, dt);
+    }
+    if !ship.standing || D3::of(ship.turned.rotate(Vec3::new(0.0, 1.0, 0.0))).dot(m) < 0.9999 {
+        return Err("the ship rolls on its legs".to_string());
+    }
+    println!("rolled: the right wing down, over onto its back, level again once let go; as it is in space; not on its legs");
     Ok(())
 }
 
@@ -933,7 +1005,7 @@ fn cliffs(seed: u32) -> Result<(), String> {
 
 fn walks(seed: u32) -> Result<(), String> {
     let mut s = Scene::new(seed);
-    let still = Stick { ahead: 0.0, turn: 0.0, nose: 0.0, rise: 0.0, fast: false };
+    let still = Stick { ahead: 0.0, turn: 0.0, nose: 0.0, rise: 0.0, roll: 0.0, fast: false };
     let none = Steps { ahead: 0.0, right: 0.0, fast: false, jump: false, crouch: false, turn: 0.0, nose: 0.0 };
     let dt = 1.0 / 60.0;
     for name in ["landed", "on the second moon"] {
@@ -1086,7 +1158,7 @@ fn check(seeds: u32) -> Result<(), String> {
     Ok(())
 }
 
-fn hud(gpu: &mut Gpu, scene: &Scene, s: &Streamer, keys: bool, fps: f64) {
+fn hud(gpu: &mut Gpu, scene: &Scene, s: &Streamer, keys: bool, rate: bool, fps: f64) {
     let (w, h) = (gpu.width(), gpu.height());
     let k = (h / 420).max(1);
     let mut line = |x: i32, y: i32, text: &str| {
@@ -1100,13 +1172,19 @@ fn hud(gpu: &mut Gpu, scene: &Scene, s: &Streamer, keys: bool, fps: f64) {
     let what = if near != Near::Planet { scene.land().to_string() } else if over > 9000.0 { "space".to_string() } else { format!("{}   {}", scene.land(), scene.skies.word()) };
     line(6 * k, h - 17 * k, &format!("{}{}   {}/s   {}", metres(over), if near != Near::Giant { " up" } else { "" }, metres(scene.ship.way.length()), what));
     if scene.levels {
-        line(6 * k, h - 30 * k, &format!("{} squares drawn, {} kept, {} made so far, finest level {}, {} triangles, {:.0} frames a second", s.draws.len(), s.meshes, s.made, s.level, gpu_triangles(s), fps));
+        line(6 * k, h - 30 * k, &format!("{} squares drawn, {} kept, {} made so far, finest level {}, {} triangles", s.draws.len(), s.meshes, s.made, s.level, gpu_triangles(s)));
     }
     if keys {
-        let lines = ["W S  ahead, back     A D or mouse  turn     Space Ctrl  up, down     Shift  fast", "E  get up, sit down, the ramp     1-9  places     R  a river     B  wheat     G  the gas giant, its clouds, the second moon     T  it flies by itself", "C  camera     V  the next weather     O  the sun goes on     F  streaming     Ctrl or X  crouch, on foot     F8  say what is wrong     Tab  hide this"];
+        let lines = ["W S  ahead, back     A D or mouse  turn     Q E  roll     Space Ctrl  up, down     Shift  fast", "F  get up, sit down, the ramp     1-9  places     R  a river     B  wheat     G  the gas giant, its clouds, the second moon     T  it flies by itself", "C  camera     V  the next weather     O  the sun goes on     F2  frames a second, streaming     Ctrl or X  crouch, on foot     F8  say what is wrong     Tab  hide this"];
         for (i, l) in lines.iter().enumerate() {
             line(6 * k, (6 + 13 * i as i32) * k, l);
         }
+    }
+    if rate {
+        let told = format!("{:.0} FPS   {:.1} ms", fps, 1000.0 / fps.max(0.1));
+        let wide = gpu.hud_words_width(k, &told) + 8 * k;
+        gpu.hud_panel(w - wide - 6 * k, h - 17 * k, wide, 11 * k, Color::WHITE, 0.78);
+        gpu.hud_words(w - wide - 2 * k, h - 15 * k, k, Color::BLACK, 1.0, &told);
     }
     let offer = scene.offered();
     if !offer.is_empty() {
@@ -1132,6 +1210,7 @@ fn play(args: &[String], seed: u32, levels: bool) -> Result<(), String> {
     let mut stones = Rocks::new(&mut gpu)?;
     scene.levels = levels;
     let mut s = Lands::new(&scene);
+    let mut rate = levels; // the frames a second are shown
     let (mut last, mut held, mut keys_shown) = (Instant::now(), 0u64, true);
     let (mut auto, mut since, mut goes_on) = (hidden > 0, 0.0f64, false);
     let (mut mx, mut my) = (0.0f64, 0.0f64);
@@ -1208,7 +1287,7 @@ fn play(args: &[String], seed: u32, levels: bool) -> Result<(), String> {
                 auto = false;
             }
         }
-        if hit(KEY_E) {
+        if hit(KEY_F) {
             scene.use_it();
         }
         if hit(KEY_V) {
@@ -1218,8 +1297,9 @@ fn play(args: &[String], seed: u32, levels: bool) -> Result<(), String> {
             auto = !auto;
             since = 0.0;
         }
-        if hit(KEY_F) {
-            scene.levels = !scene.levels;
+        if hit(KEY_F2) {
+            // nothing, how fast it is, and that with what is being streamed
+            (rate, scene.levels) = match (rate, scene.levels) { (false, false) => (true, false), (true, false) => (true, true), _ => (false, false) };
         }
         if hit(KEY_C) {
             if scene.person.flies() {
@@ -1241,7 +1321,7 @@ fn play(args: &[String], seed: u32, levels: bool) -> Result<(), String> {
             r.frame(took * 1000.0);
             if typed.contains(fangvk::typing::REPORT) || (r.speaks() && frame == hidden / 2) {
                 let shown = keys_shown && scene.time < 40.0;
-                r.ask(&mut window, &mut gpu, &mut scene, &p, &s, &mut woods, &mut stones, &|gpu, scene| hud(gpu, scene, s.near(scene), shown, fps))?;
+                r.ask(&mut window, &mut gpu, &mut scene, &p, &s, &mut woods, &mut stones, &|gpu, scene| hud(gpu, scene, s.near(scene), shown, rate, fps))?;
                 last = Instant::now();
                 held = u64::MAX; // (what is down still is not hit)
                 continue;
@@ -1276,12 +1356,12 @@ fn play(args: &[String], seed: u32, levels: bool) -> Result<(), String> {
             }
             auto = auto && scene.person.aboard();
         }
-        let stick = if auto && (!flies || keys & (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT) == 0) {
+        let stick = if auto && (!flies || keys & (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_Q | KEY_E) == 0) {
             since += dt;
-            if scene.sky.at(&scene.planet, scene.ship.at).near == Near::Planet { pilot(&scene.ship, since) } else { Stick { ahead: 1.0, turn: 0.0, nose: 0.0, rise: 0.0, fast: false } }
+            if scene.sky.at(&scene.planet, scene.ship.at).near == Near::Planet { pilot(&scene.ship, since) } else { Stick { ahead: 1.0, turn: 0.0, nose: 0.0, rise: 0.0, roll: 0.0, fast: false } }
         } else if !flies {
             // nobody at the stick: it hovers, and close to the ground it sets itself down
-            Stick { ahead: 0.0, turn: 0.0, nose: 0.0, rise: 0.0, fast: false }
+            Stick { ahead: 0.0, turn: 0.0, nose: 0.0, rise: 0.0, roll: 0.0, fast: false }
         } else {
             auto = false;
             Stick {
@@ -1289,6 +1369,7 @@ fn play(args: &[String], seed: u32, levels: bool) -> Result<(), String> {
                 turn: (on(KEY_RIGHT) - on(KEY_LEFT) + mx * run / dt * 0.25).max(-2.5).min(2.5),
                 nose: (-my * run / dt * 0.25).max(-2.5).min(2.5),
                 rise: on(KEY_FIRE) - on(KEY_CTRL),
+                roll: on(KEY_E) - on(KEY_Q),
                 fast: keys & KEY_THRUST != 0,
             }
         };
@@ -1306,7 +1387,7 @@ fn play(args: &[String], seed: u32, levels: bool) -> Result<(), String> {
         scene.weather(dt);
         s.step(&mut gpu, &scene, dt as f32)?;
         scene.draw(&mut gpu, &p, &s, &mut woods, &mut stones)?;
-        hud(&mut gpu, &scene, s.near(&scene), keys_shown && scene.time < 40.0, fps);
+        hud(&mut gpu, &scene, s.near(&scene), keys_shown && scene.time < 40.0, rate, fps);
         if let Some(r) = &reports {
             r.draw_note(&mut gpu);
         }

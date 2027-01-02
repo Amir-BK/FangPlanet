@@ -917,6 +917,13 @@ impl Waters {
         all
     }
 
+    // Where rivers come out into a lake or the sea, the widest first; told as `sights` are.
+    pub fn mouths(&self) -> Vec<(D3, D3, f64, f64)> {
+        let mut all: Vec<(D3, D3, f64, f64)> = self.reaches.iter().filter(|r| r.ends > 0.0 && !r.joins).map(|r| (r.at(0.5), r.goes(0.5), r.level(1.0, false) as f64, 2.0 * r.half(1.0, true) as f64)).collect();
+        all.sort_by(|a, b| b.3.partial_cmp(&a.3).unwrap_or(std::cmp::Ordering::Equal));
+        all
+    }
+
     pub fn falls(&self) -> usize {
         self.reaches.iter().filter(|r| r.falls()).count()
     }

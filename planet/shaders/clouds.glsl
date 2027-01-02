@@ -115,6 +115,20 @@ float heap(vec3 p, float h, vec4 w, int fine) {
 #ifndef STEPS
 #define STEPS 150
 #endif
+// Rain as one sees it fall from far off: long thin streaks on a few upright cylinders round the eye, each as coarse as its distance asks for, so that no dot falls between two.
+// `p` on the one `s` metres away, at the distance r from the planet's middle. They lean as the drops round the eye do (skies.rs `falls`).
+// (only across the look `d`: along it one would see them end on, as dots)
+float falling(vec3 p, vec3 d, float r, float s, float cold) {
+    vec3 wind = frame.v[204].xyz;
+    vec3 up = normalize(p + (wind - d * dot(wind, d)) * ((r - R) * mix(0.95, 2.0, cold))); // (waves.glsl: WAVES + 1, the wind)
+    float wide = s * 0.0065, t = pc.eye.w;
+    float drop = (r + t * mix(13.0, 2.5, cold)) / (wide * mix(46.0, 12.0, cold));
+    vec3 q = up * (R / wide);
+    // (the whole shower waves a little, and the streaks lean with it)
+    float n = plain(q + vec3(0.9, 1.0, 0.7) * drop) * 0.65 + plain(q * 0.43 + vec3(0.8, 1.0, 0.5) * drop * 0.6 + 17.0) * 0.35;
+    return smoothstep(0.50, 0.80, n);
+}
+
 vec4 frame_rain; // what hangs under the floor of the clouds that the ray goes down through
 
 const float THICK = 0.030; // what a metre of the thickest cloud takes away
@@ -156,7 +170,7 @@ vec4 clouds(vec3 o, vec3 d, float far, out float at) {
     if (hole) {
         float a = max(inner.x, 0.0) + 6.0, b = min(min(inner.y, far), max(inner.x, 0.0) + 9000.0);
         if (b > a + 20.0) {
-            int n = clamp(int((b - a) / 220.0) + 2, 2, 9);
+            int n = clamp(int((b - a) / 200.0) + 2, 2, 10);
             float dt = (b - a) / float(n), s = a + dt * jump;
             vec3 rained = vec3(0.0);
             float through_ = 1.0;
@@ -167,16 +181,39 @@ vec4 clouds(vec3 o, vec3 d, float far, out float at) {
                 vec4 w = over(up);
                 if (w.w > 0.01) {
                     float streaks = mix(1.0, 0.45 + 1.1 * plain(up * (R / 120.0)), smoothstep(200.0, 900.0, s));
-                    float much = w.w * 0.0020 * streaks * smoothstep(FEET + 20.0, FEET - 60.0, r);
+                    float much = w.w * 0.0036 * streaks * smoothstep(FEET + 20.0, FEET - 60.0, r);
                     float gone = exp(-much * dt);
                     float high = dot(up, sun);
-                    vec3 c = (vec3(0.33, 0.35, 0.37) * 0.40 * smoothstep(-0.16, 0.35, high) + vec3(0.004, 0.005, 0.008)) * overhead(w);
+                    vec3 c = (vec3(0.34, 0.35, 0.36) * 0.40 * smoothstep(-0.16, 0.35, high) + vec3(0.004, 0.005, 0.008)) * overhead(w);
+                    // (at its rim the day shines into it)
+                    c *= 1.0 + 1.1 * smoothstep(0.55, 0.05, w.w);
                     for (int k = 4; k < 8; k++) { vec3 f = frame.v[k].xyz - p; c += vec3(0.55, 0.62, 0.85) * frame.v[k].w * 0.8 / (1.0 + dot(f, f) * 1.5e-6); }
                     rained += through_ * (1.0 - gone) * c;
                     weight += through_ * (1.0 - gone); at += through_ * (1.0 - gone) * s;
                     through_ *= gone;
                 }
                 s += dt;
+            }
+            // and the streaks in it
+            // (who stands in the rain has the drops themselves about them: there the near ones would be ghosts)
+            float flat_ = sqrt(max(1.0 - pow(dot(d, o) / r0, 2.0), 0.0)), steep = smoothstep(0.35, 0.75, flat_);
+            flat_ = max(flat_, 0.2);
+            float in_it = smoothstep(0.02, 0.25, r0 < FEET ? over(o / r0).w : 0.0);
+            for (int i = 0; i < 4; i++) {
+                float s = (i == 0 ? 75.0 : i == 1 ? 260.0 : i == 2 ? 900.0 : 2600.0) / flat_;
+                if (s < a || s > b) continue;
+                vec3 p = o + d * s;
+                float r = length(p);
+                if (r > FEET) continue;
+                vec3 up = p / r;
+                vec4 w = over(up);
+                if (w.w < 0.02) continue;
+                float cold = max(smoothstep(0.34, 0.26, 1.12 - 1.25 * up.y * up.y - (r - R) / 900.0), frame.v[3].z);
+                float k = falling(p, d, r, flat_ * s, cold) * smoothstep(0.02, 0.45, w.w) * (i == 0 ? 0.20 * (1.0 - in_it) : i == 1 ? 0.28 * (1.0 - 0.75 * in_it) : i == 2 ? 0.34 * (1.0 - 0.4 * in_it) : 0.50) * steep * mix(1.0, 0.7, cold) * smoothstep(FEET, FEET - 50.0, r);
+                vec3 c = vec3(0.34, 0.36, 0.38) * (0.80 * smoothstep(-0.16, 0.35, dot(up, sun)) + 0.02) * overhead(w);
+                rained = mix(rained, c, k);
+                weight += through_ * k; at += through_ * k * s;
+                through_ *= 1.0 - k;
             }
             // (what hangs behind the nearer wall of cloud is added after it, below)
             if (inner.x <= 0.0) { sum = rained; left = through_; }
